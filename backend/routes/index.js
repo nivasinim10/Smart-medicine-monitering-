@@ -3,6 +3,9 @@ x.get('/health',(q,s)=>s.json({success:true,service:'Smart Medicine Embedded Bac
 x.post('/auth/change-password',a,c.changePassword);x.post('/auth/register',c.register);x.post('/auth/login',c.login);x.get('/auth/me',a,c.me);
 x.post('/patients',a,r('CAREGIVER'),c.patients);x.get('/patients',a,r('CAREGIVER'),c.patients);
 x.get('/medications',a,c.medication);x.post('/medications',a,c.medication);x.get('/medications/:id',a,c.medication);x.put('/medications/:id',a,c.medication);x.delete('/medications/:id',a,c.medication);x.patch('/medications/:id/stock',a,c.stock);
+x.get('/prescriptions',a,c.prescriptions);
+x.post('/prescriptions',a,r('CAREGIVER'),c.prescriptions);
+x.get('/prescriptions/:id/file',a,c.prescriptionFile);
 x.get('/schedules',a,c.schedule);x.post('/schedules',a,c.schedule);x.get('/schedules/:id',a,c.schedule);x.put('/schedules/:id',a,c.schedule);x.delete('/schedules/:id',a,c.schedule);
 x.get('/dashboard/today',a,c.dashboard);x.get('/dose-events/history',a,c.history);x.post('/dose-events/:id/acknowledge',a,r('CAREGIVER'),c.appAcknowledge);x.post('/dose-events/:id/undo',a,r('CAREGIVER'),c.appUndoTaken);x.post('/dose-events/device',d,c.deviceDose);x.get('/device/dose-state',d,c.deviceDoseState);
 x.post('/devices',a,c.device);
