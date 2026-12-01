@@ -1,4 +1,12 @@
 const e=require('express'),c=require('../controllers/all'),a=require('../middleware/auth'),r=require('../middleware/role'),d=require('../middleware/device'),path=require('path'),fs=require('fs');const x=e.Router();
+x.get('/', (q, s) => {
+  s.json({
+    success: true,
+    service: 'SmartMed API',
+    version: '1.0',
+    status: 'running'
+  });
+});
 x.get('/health',(q,s)=>s.json({success:true,service:'Smart Medicine Embedded Backend',status:'healthy',timestamp:new Date().toISOString()}));
 x.post('/auth/change-password',a,c.changePassword);x.post('/auth/register',c.register);x.post('/auth/login',c.login);x.get('/auth/me',a,c.me);
 x.post('/patients',a,r('CAREGIVER'),c.patients);x.get('/patients',a,r('CAREGIVER'),c.patients);
