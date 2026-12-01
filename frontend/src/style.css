@@ -182,3 +182,54 @@ html[data-theme="dark"] tbody tr:hover td {
   background-color: transparent !important;
   color: #dce8f8 !important;
 }
+.sound-options{display:grid;gap:12px;margin:16px 0}.sound-option{display:flex;align-items:center;gap:10px;color:inherit}.sound-option input{width:auto;accent-color:#2879c8}.panel audio{max-width:100%;margin:12px 0}
+/* Delete registered device button */
+
+.device-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid #e1eaf5;
+}
+
+.delete-device-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 11px 14px;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+  background: #fff5f5;
+  color: #dc2626;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.delete-device-btn:hover {
+  background: #fee2e2;
+  border-color: #f87171;
+  color: #b91c1c;
+}
+
+/* Dark mode */
+
+html[data-theme="dark"] .device-actions {
+  border-color: #2a4262;
+}
+
+html[data-theme="dark"] .delete-device-btn {
+  background: #35232e;
+  border-color: #713b47;
+  color: #fca5a5;
+}
+
+html[data-theme="dark"] .delete-device-btn:hover {
+  background: #4c2935;
+  border-color: #ef4444;
+  color: #fecaca;
+}

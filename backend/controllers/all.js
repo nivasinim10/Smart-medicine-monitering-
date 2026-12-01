@@ -36,8 +36,106 @@ async function schedule(req,res,next){try{const db=getDatabase();if(req.method==
  const ids=new Set(activeMeds.map(m=>String(m._id)));
  res.json({success:true,schedules:ss.filter(s=>ids.has(String(s.medicationId)))})}catch(e){next(e)}}
 async function dashboard(req,res,next){try{const p=await access.target(req.user,req.query.patientId);res.json({success:true,dashboard:await dash.today(p)})}catch(e){next(e)}}
-async function device(req,res,next){try{const db=getDatabase();if(req.method==='POST'&&req.path==='/'){if(req.user.role!==ROLES.CAREGIVER)throw bad('Only caregivers can register devices',403);const p=await access.patient(req.user,req.body.patientId);return res.status(201).json({success:true,...await dev.register(req.body.deviceId,p,req.body.name),warning:'Save deviceKey now.'})}if(req.path.endsWith('/rotate-key')){if(req.user.role!==ROLES.CAREGIVER)throw bad('Only caregivers can rotate keys',403);const d=await db.collection('devices').findOne({deviceId:req.params.deviceId});if(!d)return res.status(404).json({success:false,message:'Device not found'});await access.patient(req.user,d.patientId);return res.json({success:true,...await dev.rotate(d.deviceId)})}if(req.path.endsWith('/heartbeat'))return res.json({success:true,device:await dev.heartbeat(req.device,req.body)});const p=await access.target(req.user,req.query.patientId);const ds=await db.collection('devices').find({patientId:p},{projection:{deviceKeyHash:0}}).toArray();res.json({success:true,devices:ds})}catch(e){next(e)}}
-async function deviceDoseState(req,res,next){try{await dose.ensure(req.device.patientId);const event=await getDatabase().collection('dose_events').findOne({patientId:req.device.patientId,scheduledDateKey:require('../utils/core').dateKey(),status:{$in:['UPCOMING','DELAYED','MISSED']}},{sort:{scheduledTime:1}});res.json({success:true,event:event?{eventId:event._id,slot:event.slot,status:event.status,scheduledTime:event.scheduledTime,secondReminderDue:!!event.reminder2SentAt,missedAt:event.missedAt||null}:null})}catch(e){next(e)}}
+async function device(req,res,next){
+  try{
+    const db=getDatabase();
+
+    // Register a new device
+    if(req.method==='POST'&&!req.params.deviceId){
+      if(req.user.role!==ROLES.CAREGIVER)
+        throw bad('Only caregivers can register devices',403);
+
+      const p=await access.patient(
+        req.user,req.body.patientId
+      );
+
+      return res.status(201).json({
+        success:true,
+        ...await dev.register(
+          req.body.deviceId,p,req.body.name
+        ),
+        warning:'Save deviceKey now.'
+      });
+    }
+
+    // Delete a registered device
+    if(req.method==='DELETE'){
+      if(req.user.role!==ROLES.CAREGIVER)
+        throw bad('Only caregivers can delete devices',403);
+
+      const device=await db.collection('devices').findOne({
+        deviceId:req.params.deviceId
+      });
+
+      if(!device)
+        throw bad('Device not found',404);
+
+      await access.patient(req.user,device.patientId);
+
+      const result=await db.collection('devices').deleteOne({
+        _id:device._id,
+        patientId:device.patientId
+      });
+
+      if(!result.deletedCount)
+        throw bad('Device not found',404);
+
+      return res.json({
+        success:true,
+        message:'Device deleted successfully'
+      });
+    }
+
+    // Rotate device key
+    if(req.path.endsWith('/rotate-key')){
+      if(req.user.role!==ROLES.CAREGIVER)
+        throw bad('Only caregivers can rotate keys',403);
+
+      const d=await db.collection('devices').findOne({
+        deviceId:req.params.deviceId
+      });
+
+      if(!d)
+        return res.status(404).json({
+          success:false,
+          message:'Device not found'
+        });
+
+      await access.patient(req.user,d.patientId);
+
+      return res.json({
+        success:true,
+        ...await dev.rotate(d.deviceId)
+      });
+    }
+
+    // Device heartbeat
+    if(req.path.endsWith('/heartbeat'))
+      return res.json({
+        success:true,
+        device:await dev.heartbeat(req.device,req.body)
+      });
+
+    // List registered devices
+    const p=await access.target(
+      req.user,req.query.patientId
+    );
+
+    const ds=await db.collection('devices').find(
+      {patientId:p},
+      {projection:{deviceKeyHash:0}}
+    ).toArray();
+
+    res.json({
+      success:true,
+      devices:ds
+    });
+
+  }catch(e){
+    next(e);
+  }
+}
+async function deviceDoseState(req,res,next){try{await dose.ensure(req.device.patientId);const event=await getDatabase().collection('dose_events').findOne({patientId:req.device.patientId,scheduledDateKey:require('../utils/core').dateKey(),status:{$in:['UPCOMING','DELAYED','MISSED']}},{sort:{scheduledTime:1}});res.json({success:true,reminderSound:await require('../services/reminderSound').read(req.device.patientId),event:event?{eventId:event._id,slot:event.slot,status:event.status,scheduledTime:event.scheduledTime,secondReminderDue:!!event.reminder2SentAt,missedAt:event.missedAt||null}:null})}catch(e){next(e)}}
 async function deviceDose(req,res,next){try{if(!SLOTS.includes(req.body.slot))throw bad('Invalid slot');const e=await dose.taken(req.device,req.body.slot,req.body.timestamp);if(!e)return res.status(404).json({success:false,message:'No matching scheduled dose found'});res.json({success:true,event:e})}catch(e){next(e)}}
 async function history(req,res,next){try{const p=await access.target(req.user,req.query.patientId),q={patientId:p};if(req.query.from||req.query.to){q.scheduledTime={};if(req.query.from)q.scheduledTime.$gte=new Date(req.query.from);if(req.query.to)q.scheduledTime.$lte=new Date(req.query.to)}const es=await getDatabase().collection('dose_events').find(q).sort({scheduledTime:-1}).limit(500).toArray();res.json({success:true,events:es})}catch(e){next(e)}}
 async function notifications(req,res,next){try{if(req.method==='GET')return res.json({success:true,notifications:await notify.list(req.user._id,req.query.unreadOnly==='true')});if(req.path.endsWith('/read')){const ok=await notify.read(req.user._id,req.params.id);return res.status(ok?200:404).json({success:ok,message:ok?'Notification marked as read':'Notification not found'})}await notify.fcm(req.user._id,req.body.token,req.body.platform);res.json({success:true,message:'FCM token saved'})}catch(e){next(e)}}
