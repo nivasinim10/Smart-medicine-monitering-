@@ -4,7 +4,11 @@ const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 
-const { connectDatabase, closeDatabase } = require('./config/database');
+const {
+  connectDatabase,
+  closeDatabase
+} = require('./config/database');
+
 const { init } = require('./services/notify');
 const { start } = require('./jobs/monitor');
 const routes = require('./routes');
@@ -12,48 +16,84 @@ const error = require('./middleware/error');
 
 const app = express();
 
+// Security middleware
 app.use(helmet());
 
-// Allowed frontend origins
+// Read and validate allowed frontend origins
 const allowedOrigins = (process.env.CORS_ORIGIN || '')
   .split(',')
   .map(origin => origin.trim())
   .filter(Boolean);
 
 // CORS configuration
-app.use(cors({
+const corsOptions = {
   origin: (origin, callback) => {
+
     // Allow requests without an Origin header,
-    // such as ESP32 and other server-to-server requests.
+    // including ESP32 and server-to-server requests.
     if (!origin) {
       return callback(null, true);
     }
 
+    // Allow only configured frontend origins.
     if (allowedOrigins.includes(origin)) {
       return callback(null, true);
     }
 
+    console.warn(`CORS blocked origin: ${origin}`);
+
     return callback(
       new Error(`Origin not allowed by CORS: ${origin}`)
     );
-  }
-}));
+  },
 
+  methods: [
+    'GET',
+    'POST',
+    'PUT',
+    'PATCH',
+    'DELETE',
+    'OPTIONS'
+  ],
+
+  allowedHeaders: [
+    'Content-Type',
+    'Authorization',
+    'X-Device-Key'
+  ],
+
+  optionsSuccessStatus: 204
+};
+
+// Apply CORS middleware before API routes.
+// This middleware also handles browser preflight requests.
+app.use(cors(corsOptions));
+
+// Request body parser
 app.use(express.json({ limit: '12mb' }));
 
+// API routes
 app.use('/api/v1', routes);
 
+// Error handling middleware
 app.use(error);
 
 const PORT = Number(process.env.PORT || 3000);
 
 async function main() {
+
   if (
     !process.env.JWT_SECRET ||
     process.env.JWT_SECRET === 'YOUR_RANDOM_JWT_SECRET'
   ) {
     throw Error('JWT_SECRET is not configured');
   }
+
+  if (allowedOrigins.length === 0) {
+    throw Error('CORS_ORIGIN is not configured');
+  }
+
+  console.log('Allowed frontend origins:', allowedOrigins);
 
   await connectDatabase();
 
@@ -68,11 +108,12 @@ async function main() {
   start();
 }
 
-main().catch(e => {
-  console.error('Startup failed:', e.message);
+main().catch(error => {
+  console.error('Startup failed:', error.message);
   process.exit(1);
 });
 
+// Graceful shutdown
 process.on('SIGINT', async () => {
   await closeDatabase();
   process.exit(0);
