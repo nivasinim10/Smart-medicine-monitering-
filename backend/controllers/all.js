@@ -1,3 +1,4 @@
+//all.js
 const {getDatabase}=require('../config/database');const auth=require('../services/auth'),access=require('../services/access'),dose=require('../services/dose'),dev=require('../services/device'),dash=require('../services/dashboard'),notify=require('../services/notify');const {ROLES,SLOTS,oid,valid,safe}=require('../utils/core');
 const bad=(m,c=400)=>Object.assign(Error(m),{statusCode:c});
 async function register(req,res,next){try{res.status(201).json({success:true,...await auth.register(req.body)})}catch(e){next(e)}}
@@ -135,7 +136,43 @@ async function device(req,res,next){
     next(e);
   }
 }
-async function deviceDoseState(req,res,next){try{await dose.ensure(req.device.patientId);const event=await getDatabase().collection('dose_events').findOne({patientId:req.device.patientId,scheduledDateKey:require('../utils/core').dateKey(),status:{$in:['UPCOMING','DELAYED','MISSED']}},{sort:{scheduledTime:1}});res.json({success:true,reminderSound:await require('../services/reminderSound').read(req.device.patientId),event:event?{eventId:event._id,slot:event.slot,status:event.status,scheduledTime:event.scheduledTime,secondReminderDue:!!event.reminder2SentAt,missedAt:event.missedAt||null}:null})}catch(e){next(e)}}
+async function deviceDoseState(req, res, next) {
+  try {
+    await dose.ensure(req.device.patientId);
+
+    const today = require('../utils/core').dateKey();
+
+    // Return every active dose event for today, ordered by scheduled time.
+    const events = await getDatabase()
+      .collection('dose_events')
+      .find({
+        patientId: req.device.patientId,
+        scheduledDateKey: today,
+        status: { $in: ['UPCOMING', 'DELAYED', 'MISSED'] }
+      })
+      .sort({ scheduledTime: 1 })
+      .toArray();
+
+    const reminderSound = await require('../services/reminderSound')
+      .read(req.device.patientId);
+
+    res.json({
+      success: true,
+      reminderSound,
+      events: events.map(event => ({
+        eventId: event._id.toString(),
+        slot: event.slot,
+        status: event.status,
+        medicationName: event.medicationName || 'Medicine',
+        scheduledTime: event.scheduledTime,
+        secondReminderDue: !!event.reminder2SentAt,
+        missedAt: event.missedAt || null
+      }))
+    });
+  } catch (e) {
+    next(e);
+  }
+}
 async function deviceDose(req,res,next){try{if(!SLOTS.includes(req.body.slot))throw bad('Invalid slot');const e=await dose.taken(req.device,req.body.slot,req.body.timestamp);if(!e)return res.status(404).json({success:false,message:'No matching scheduled dose found'});res.json({success:true,event:e})}catch(e){next(e)}}
 async function history(req,res,next){try{const p=await access.target(req.user,req.query.patientId),q={patientId:p};if(req.query.from||req.query.to){q.scheduledTime={};if(req.query.from)q.scheduledTime.$gte=new Date(req.query.from);if(req.query.to)q.scheduledTime.$lte=new Date(req.query.to)}const es=await getDatabase().collection('dose_events').find(q).sort({scheduledTime:-1}).limit(500).toArray();res.json({success:true,events:es})}catch(e){next(e)}}
 async function notifications(req,res,next){try{if(req.method==='GET')return res.json({success:true,notifications:await notify.list(req.user._id,req.query.unreadOnly==='true')});if(req.path.endsWith('/read')){const ok=await notify.read(req.user._id,req.params.id);return res.status(ok?200:404).json({success:ok,message:ok?'Notification marked as read':'Notification not found'})}await notify.fcm(req.user._id,req.body.token,req.body.platform);res.json({success:true,message:'FCM token saved'})}catch(e){next(e)}}
