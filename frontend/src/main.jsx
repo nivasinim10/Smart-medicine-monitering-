@@ -7,7 +7,22 @@ async function request(path,options={}){const isForm=options.body instanceof For
 function toast(message,isError=false){if(isError){setError(message);setSuccess('')}else{setSuccess(message);setError('')}setTimeout(()=>{setError('');setSuccess('')},5500)}
 async function authenticate(mode,values){try{setLoading(true);const out=await request('/auth/'+mode,{method:'POST',body:JSON.stringify(values)});if(mode==='login'&&values.expectedRole&&out.user.role!==values.expectedRole)throw Error('This account belongs to the '+out.user.role.toLowerCase()+' portal. Select the correct sign-in.');sessionStorage.setItem('sm_token',out.token);sessionStorage.setItem('sm_user',JSON.stringify(out.user));setToken(out.token);setUser(out.user);setTab('dashboard')}catch(e){toast(e.message,true)}finally{setLoading(false)}}
 async function refresh(){if(!token)return;setLoading(true);try{let ps=patients;if(caregiver){const r=await request('/patients');ps=r.patients||[];setPatients(ps)}const id=caregiver?(ps.some(p=>p._id===patientId)?patientId:ps[0]?._id):undefined;if(caregiver&&id!==patientId)setPatientId(id||'');const suffix=id?'?patientId='+encodeURIComponent(id):'';if(caregiver&&!id){setData({});return}const [dash,meds,sch,dev,hist,notif,docs]=await Promise.allSettled([request('/dashboard/today'+suffix),request('/medications'+suffix),request('/schedules'+suffix),request('/devices'+suffix),request('/dose-events/history'+suffix),request('/notifications'),request('/prescriptions'+suffix)]);const vals=[dash,meds,sch,dev,hist,notif];const keys=['dashboard','medications','schedules','devices','events','notifications'];setPrescriptions(docs.status==='fulfilled'?(docs.value.prescriptions||[]):[]);const result={};vals.forEach((r,i)=>{if(r.status==='fulfilled')result[keys[i]]=r.value[keys[i]]||[];else result[keys[i]]=[]});setData(result);const failed=vals.find(x=>x.status==='rejected');if(failed)toast(failed.reason.message,true)}catch(e){toast(e.message,true)}finally{setLoading(false)}}
-useEffect(()=>{refresh()},[token,patientId]);function logout(){sessionStorage.removeItem('sm_token');sessionStorage.removeItem('sm_user');setToken('');setUser(null);setData({});setPatients([])}
+useEffect(()=>{refresh()},[token,patientId]);async function logout() {
+  try {
+    await cancelMedicineNotifications();
+  } catch (error) {
+    toast('Unable to cancel phone reminders. Please try again.', true);
+    return;
+  }
+
+  sessionStorage.removeItem('sm_token');
+  sessionStorage.removeItem('sm_user');
+
+  setToken('');
+  setUser(null);
+  setData({});
+  setPatients([]);
+}
 async function submit(e){e.preventDefault();try{setLoading(true);const cfg={patient:{path:'/patients',body:form},medication:{path:'/medications',body:{...form,patientId}},schedule:{path:'/schedules',body:{...form,patientId,missedAfterMinutes:Number(form.missedAfterMinutes||10)}},device:{path:'/devices',body:{...form,patientId}}}[modal];if(!cfg)return;const out=await request(cfg.path,{method:'POST',body:JSON.stringify(cfg.body)});if(modal==='device'&&out.deviceKey){window.prompt('IMPORTANT: Copy and securely store this device key now. It will not be shown again:',out.deviceKey)}setModal('');setForm({});toast('Saved successfully');await refresh()}catch(e){toast(e.message,true)}finally{setLoading(false)}}
 async function undoDose(id){if(!window.confirm('Undo Taken for this dose?'))return;try{await request('/dose-events/'+id+'/undo',{method:'POST'});toast('Taken status undone');await refresh()}catch(e){toast(e.message,true)}}
 async function acknowledgeDose(id){try{await request('/dose-events/'+id+'/acknowledge',{method:'POST',body:JSON.stringify({})});toast('Dose acknowledgement recorded');await refresh()}catch(e){toast(e.message,true)}}async function updateStock(m){const q=window.prompt('Enter the current number of tablets for '+m.name, String(m.stockQuantity??0));if(q===null)return;const t=window.prompt('Refill alert threshold (tablets)',String(m.refillThreshold??3));if(t===null)return;try{await request('/medications/'+m._id+'/stock',{method:'PATCH',body:JSON.stringify({quantity:Number(q),refillThreshold:Number(t),unitsPerDose:Number(m.unitsPerDose||1)})});toast('Medicine stock updated');await refresh()}catch(e){toast(e.message,true)}}async function downloadPrescription(doc){try{const res=await fetch(API+'/prescriptions/'+doc._id+'/file',{headers:{Authorization:'Bearer '+token}});if(!res.ok)throw Error('Unable to download prescription');const blob=await res.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=doc.originalName||'prescription';a.click();URL.revokeObjectURL(url)}catch(e){toast(e.message,true)}}async function uploadPrescription(file){if(!file)return;if(file.size>8*1024*1024){toast('Prescription must be smaller than 8 MB',true);return}const fileBase64=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=reject;reader.readAsDataURL(file)});try{await request('/prescriptions',{method:'POST',body:JSON.stringify({fileBase64,mimeType:file.type,originalName:file.name,...(caregiver?{patientId}:{})})});toast('Prescription uploaded');await refresh()}catch(e){toast(e.message,true)}}async function removeMedicine(id){if(!window.confirm('Deactivate this medication?'))return;try{await request('/medications/'+id,{method:'DELETE'});toast('Medication deactivated');refresh()}catch(e){toast(e.message,true)}}
@@ -39,7 +54,12 @@ const meds=data.medications||[],schedules=(data.schedules||[]).filter(s=>s.enabl
 if(!token)return <Auth onSubmit={authenticate} loading={loading} error={error}/>;if(user?.mustChangePassword)return <PasswordChange token={token} onDone={u=>{setUser(u);sessionStorage.setItem('sm_user',JSON.stringify(u));}} onLogout={logout}/>;
 const menu=Object.keys(labels).filter(k=>caregiver||['dashboard','medications','schedules','history','notifications','prescriptions','profile','sounds'].includes(k));return <div className="shell"><aside className={'sidebar '+(mobile?'open':'')}><div className="brand"><span className="brand-icon"><HeartPulse size={25}/></span><span>smart<span className="accent">med</span><small>MEDICINE COMPANION</small></span><button className="mobile-close" onClick={()=>setMobile(false)}><X/></button></div><div className="nav-title">WORKSPACE</div><nav>{menu.map(k=>{const I=icons[k];return <button key={k} className={'nav-item '+(tab===k?'active':'')} onClick={()=>{setTab(k);setMobile(false)}}><I size={19}/>{labels[k]}{k==='notifications'&&notifications.filter(n=>!n.read).length>0&&<span className="dot"/>}</button>})}</nav><div className="sidebar-bottom"><div className="security"><ShieldCheck size={18}/> Secure care workspace</div><button className="nav-item" onClick={logout}><LogOut size={18}/> Sign out</button></div></aside><main className="main"><header className="topbar"><button className="hamburger" onClick={()=>setMobile(true)}><Menu/></button><span className="breadcrumb">Workspace <span>/</span> <b>{labels[tab]}</b></span><div className="top-actions"><button className="icon-button theme-toggle" type="button" title={theme==='dark'?'Light mode':'Dark mode'} aria-label="Toggle dark mode" onClick={()=>setTheme(t=>t==='dark'?'light':'dark')}>{theme==='dark'?<Sun size={19}/>:<Moon size={19}/>}</button><button className="icon-button" title="Refresh" onClick={refresh}><RefreshCw size={19}/></button><div className="avatar">{user?.name?.slice(0,1).toUpperCase()}</div><span className="user-label"><b>{user?.name}</b><small>{caregiver?'Caregiver':'Patient'}</small></span></div></header><div className="content">{error&&<div className="notice error">{error}</div>}{success&&<div className="notice good">{success}</div>}<div className="page-head"><div><div className="eyebrow">{caregiver?'CAREGIVER WORKSPACE':'MY MEDICINE COMPANION'}</div><h1>{tab==='dashboard'?`Good ${new Date().getHours()<12?'morning':new Date().getHours()<17?'afternoon':'evening'}, ${user?.name?.split(' ')[0]}`:labels[tab]} <span className="wave">{tab==='dashboard'?'✳':''}</span></h1><p>{tab==='dashboard'?caregiver?'A clear view of medications, schedules, and daily care.':'Your medicines, reminders and dose history — all in one place.':'Manage and review '+labels[tab].toLowerCase()+' in one place.'}</p></div>{caregiver&&patients.length>0&&tab!=='patients'&&<select className="patient-select" value={patientId} onChange={e=>setPatientId(e.target.value)}>{patients.map(p=><option key={p._id} value={p._id}>{p.name}</option>)}</select>}</div>
 {loading&&<div className="loading">Syncing with backend…</div>}
-{tab==='dashboard'&&<><BrowserReminder key={token+':'+(caregiver?patientId:user?._id)} request={request} patientId={caregiver?patientId:undefined} disabled={caregiver&&!patientId}/><div className="stats"><Stat icon={Pill} label="Active medicines" value={meds.length} tone="purple"/><Stat icon={CalendarClock} label="Daily schedules" value={schedules.filter(s=>s.enabled).length} tone="blue"/><Stat icon={CheckCircle2} label="Taken today" value={Object.values(slots).filter(s=>s.status==='TAKEN').length} tone="green"/>{caregiver?<Stat icon={HardDrive} label="Registered devices" value={devices.length} tone="orange"/>:<Stat icon={Clock} label="Upcoming doses" value={schedules.filter(s=>s.enabled).length} tone="orange"/>}</div><div className="section-grid"><section className="panel"><div className="panel-head"><div><h2>Today's medicine plan</h2><p>{patientName||'Your patient'} · {data.dashboard?.date||new Date().toLocaleDateString()}</p></div><span className="tag">DAILY VIEW</span></div><div className="slot-grid">{['morning','afternoon','night'].filter(slot=>schedules.some(s=>s.slot===slot&&meds.some(m=>m._id===s.medicationId))).map(slot=>{const s=slots[slot]||{status:'NONE'};const med=meds.find(m=>m.slot===slot);return <div className="slot" key={slot}><div className="slot-top"><span className="slot-emoji">{{morning:'☀️',afternoon:'🌤️',night:'🌙'}[slot]}</span><Status status={s.status}/></div><h3>{slot[0].toUpperCase()+slot.slice(1)}</h3><strong>{med?.name||'No medicine assigned'}</strong><div className="slot-dose-details">{med?.dosage&&<span className="slot-dosage">{med.dosage}</span>}{schedules.find(x=>x.slot===slot)?.time&&<span className="slot-time"><Clock size={13}/>{schedules.find(x=>x.slot===slot).time}</span>}</div>{caregiver&&s._id&&s.status==='TAKEN'&&s.source==='APP_CAREGIVER'&&<button className="undo-action" onClick={()=>undoDose(s._id)}>Undo Taken</button>}{caregiver&&s._id&&s.status!=='TAKEN'&&<button className="taken-action" onClick={()=>acknowledgeDose(s._id)}><CheckCircle2 size={17}/> Mark as Taken</button>}</div>})}</div><p className="hint">Dose status is updated by the connected smart medicine device.</p></section><section className="panel"><div className="panel-head"><div><h2>Recent activity</h2><p>Latest medication events</p></div></div>{events.length?events.slice(0,5).map((e,i)=><div className="activity" key={e._id||i}><span className="activity-icon"><Activity size={18}/></span><div><b>{e.slot||'Dose'} · {e.status||'Event'}</b><small>{formatDate(e.scheduledTime||e.createdAt)}</small></div><Status status={e.status}/></div>):<Empty text="No dose activity recorded yet."/>}</section></div></>}
+{tab==='dashboard'&&<><NativeNotificationPanel
+  schedules={schedules}
+  medications={meds}
+  patientName={patientName}
+  loading={loading}
+/><BrowserReminder key={token+':'+(caregiver?patientId:user?._id)} request={request} patientId={caregiver?patientId:undefined} disabled={caregiver&&!patientId}/><div className="stats"><Stat icon={Pill} label="Active medicines" value={meds.length} tone="purple"/><Stat icon={CalendarClock} label="Daily schedules" value={schedules.filter(s=>s.enabled).length} tone="blue"/><Stat icon={CheckCircle2} label="Taken today" value={Object.values(slots).filter(s=>s.status==='TAKEN').length} tone="green"/>{caregiver?<Stat icon={HardDrive} label="Registered devices" value={devices.length} tone="orange"/>:<Stat icon={Clock} label="Upcoming doses" value={schedules.filter(s=>s.enabled).length} tone="orange"/>}</div><div className="section-grid"><section className="panel"><div className="panel-head"><div><h2>Today's medicine plan</h2><p>{patientName||'Your patient'} · {data.dashboard?.date||new Date().toLocaleDateString()}</p></div><span className="tag">DAILY VIEW</span></div><div className="slot-grid">{['morning','afternoon','night'].filter(slot=>schedules.some(s=>s.slot===slot&&meds.some(m=>m._id===s.medicationId))).map(slot=>{const s=slots[slot]||{status:'NONE'};const med=meds.find(m=>m.slot===slot);return <div className="slot" key={slot}><div className="slot-top"><span className="slot-emoji">{{morning:'☀️',afternoon:'🌤️',night:'🌙'}[slot]}</span><Status status={s.status}/></div><h3>{slot[0].toUpperCase()+slot.slice(1)}</h3><strong>{med?.name||'No medicine assigned'}</strong><div className="slot-dose-details">{med?.dosage&&<span className="slot-dosage">{med.dosage}</span>}{schedules.find(x=>x.slot===slot)?.time&&<span className="slot-time"><Clock size={13}/>{schedules.find(x=>x.slot===slot).time}</span>}</div>{caregiver&&s._id&&s.status==='TAKEN'&&s.source==='APP_CAREGIVER'&&<button className="undo-action" onClick={()=>undoDose(s._id)}>Undo Taken</button>}{caregiver&&s._id&&s.status!=='TAKEN'&&<button className="taken-action" onClick={()=>acknowledgeDose(s._id)}><CheckCircle2 size={17}/> Mark as Taken</button>}</div>})}</div><p className="hint">Dose status is updated by the connected smart medicine device.</p></section><section className="panel"><div className="panel-head"><div><h2>Recent activity</h2><p>Latest medication events</p></div></div>{events.length?events.slice(0,5).map((e,i)=><div className="activity" key={e._id||i}><span className="activity-icon"><Activity size={18}/></span><div><b>{e.slot||'Dose'} · {e.status||'Event'}</b><small>{formatDate(e.scheduledTime||e.createdAt)}</small></div><Status status={e.status}/></div>):<Empty text="No dose activity recorded yet."/>}</section></div></>}
 {tab==='patients'&&<section className="panel"><div className="panel-head"><div><h2>People in your care</h2><p>Create patient accounts with their own email and temporary password. Patients must change it at first sign-in.</p></div><button className="primary" onClick={()=>{setForm({});setModal('patient')}}><Plus size={17}/> Add patient</button></div><div className="cards">{patients.map(p=><div className="person-card" key={p._id}><div className="person-icon">{p.name?.[0]}</div><div><h3>{p.name}</h3><p>{p.email}</p><span className="tag">PATIENT</span></div><button className="outline" onClick={()=>{setPatientId(p._id);setTab('dashboard')}}>View dashboard</button></div>)}</div>{!patients.length&&<Empty text="Add your first patient to start managing medicines."/>}</section>}
 {tab==='medications'&&<section className="panel"><div className="panel-head"><div><h2>Medication inventory</h2><p>Medicines assigned to {patientName||'this patient'}.</p></div>{caregiver&&patientId&&<button className="primary" onClick={()=>{setForm({slot:'morning'});setModal('medication')}}><Plus size={17}/> Add medication</button>}</div><div className="table-wrap"><table><thead><tr><th>MEDICATION</th><th>DOSAGE</th><th>TIME SLOT</th><th>INSTRUCTIONS</th><th>STOCK</th><th>REFILL AT</th><th>ACTION</th></tr></thead><tbody>{meds.map(m=><tr key={m._id}><td><b>{m.name}</b></td><td>{m.dosage||'—'}</td><td><span className="chip">{m.slot}</span></td><td>{m.instructions||'—'}</td><td><b>{m.stockQuantity??0}</b> tablets {(Number(m.stockQuantity??0)<=Number(m.refillThreshold??3))&&<span className="tag">REFILL</span>}</td><td>{m.refillThreshold??3}</td><td><button className="outline" onClick={()=>updateStock(m)}>Update stock</button>{caregiver&&<button className="danger-icon" title="Deactivate" onClick={()=>removeMedicine(m._id)}><Trash2 size={17}/></button>}</td></tr>)}</tbody></table>{!meds.length&&<Empty text="No active medications found."/>}</div></section>}
 {tab==='schedules'&&<section className="panel"><div className="panel-head"><div><h2>Medication schedules</h2><p>Daily reminders and missed-dose thresholds.</p></div>{caregiver&&patientId&&<button className="primary" onClick={()=>{setForm({slot:'morning',missedAfterMinutes:10});setModal('schedule')}}><Plus size={17}/> Add schedule</button>}</div><div className="table-wrap"><table><thead><tr><th>SLOT</th><th>MEDICATION</th><th>TIME</th><th>MISSED AFTER</th><th>STATUS</th></tr></thead><tbody>{schedules.map(s=><tr key={s._id}><td className="capitalize"><b>{s.slot}</b></td><td>{meds.find(m=>m._id===s.medicationId)?.name||'—'}</td><td>{s.time}</td><td>{s.missedAfterMinutes} min</td><td><span className="chip">{s.enabled?'Enabled':'Disabled'}</span></td></tr>)}</tbody></table>{!schedules.length&&<Empty text="No schedules configured."/>}</div></section>}
@@ -122,4 +142,120 @@ function BrowserReminder({request,patientId,disabled}){
  const suffix=patientId?'?patientId='+encodeURIComponent(patientId):'';
  useEffect(()=>{if(!enabled||disabled)return;let live=true,busy=false;let timer;async function poll(){if(busy)return;busy=true;try{const [r,s]=await Promise.all([request('/dashboard/today'+suffix),request('/reminder-sound'+suffix)]);if(!live)return;const now=Date.now();for(const e of Object.values(r.dashboard?.slots||{})){const due=Date.parse(e.scheduledTime);if(!e._id||!['UPCOMING','DELAYED'].includes(e.status)||!Number.isFinite(due))continue;const round=now>=due+300000?2:1;const start=due+(round-1)*300000;const key=e._id+':'+round;if(now>=start&&now<start+30000&&!seen.current.has(key)){seen.current.add(key);audio.current.src=soundUrl(s.track);await audio.current.play();clearTimeout(timer);timer=setTimeout(()=>audio.current?.pause(),30000);break;}}}catch(e){if(live)setMessage('Reminder check: '+e.message)}finally{busy=false}}poll();const interval=setInterval(poll,5000);return()=>{live=false;clearInterval(interval);clearTimeout(timer);audio.current?.pause()}},[enabled,patientId,disabled]);
  if(disabled)return null;return <section className="panel"><h2>Website reminders</h2><p>Keep this Overview open for optional browser alarms. The medicine box remains the primary reminder.</p><audio ref={audio} preload="none"/><button className="outline" onClick={async()=>{if(enabled){setEnabled(false);return}try{audio.current.src=soundUrl(1);await audio.current.play();audio.current.pause();setEnabled(true);setMessage('Browser reminders enabled.')}catch(e){setMessage('Audio permission failed: '+e.message)}}}>{enabled?'Disable browser reminders':'Enable browser reminders'}</button><p role="status">{message}</p></section>
+}
+import {
+  isNativeApp,
+  sendTestNotification,
+  syncMedicineNotifications,
+  cancelMedicineNotifications
+} from './nativeNotifications';
+function NativeNotificationPanel({
+  schedules,
+  medications,
+  patientName,
+  loading
+}) {
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  if (!isNativeApp()) return null;
+
+  async function testNotification() {
+    try {
+      await sendTestNotification();
+      setMessage(
+        'Test notification scheduled. Lock your phone and wait 15 seconds.'
+      );
+    } catch (error) {
+      setMessage(error.message);
+    }
+  }
+
+  async function enableReminders() {
+    setBusy(true);
+
+    try {
+      const count = await syncMedicineNotifications(
+        schedules,
+        medications
+      );
+
+      setMessage(
+        count > 0
+          ? `${count} daily phone reminders scheduled successfully.`
+          : 'No active medicine schedules found.'
+      );
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function disableReminders() {
+    setBusy(true);
+
+    try {
+      await cancelMedicineNotifications();
+      setMessage('Daily phone reminders disabled.');
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <div>
+          <h2>Phone Notifications</h2>
+          <p>
+            Schedule native phone reminders for{' '}
+            {patientName || 'your account'}.
+          </p>
+        </div>
+        <Bell size={22}/>
+      </div>
+
+      <p>
+        {schedules.length} active medicine schedules available.
+      </p>
+
+      <div style={{
+        display: 'flex',
+        gap: '10px',
+        flexWrap: 'wrap'
+      }}>
+        <button
+          type="button"
+          className="primary"
+          disabled={busy || loading}
+          onClick={enableReminders}
+        >
+          Enable / Sync Daily Reminders
+        </button>
+
+        <button
+          type="button"
+          className="outline"
+          disabled={busy}
+          onClick={testNotification}
+        >
+          Test Phone Notification
+        </button>
+
+        <button
+          type="button"
+          className="outline"
+          disabled={busy}
+          onClick={disableReminders}
+        >
+          Disable Reminders
+        </button>
+      </div>
+
+      <p role="status">{message}</p>
+    </section>
+  );
 }
