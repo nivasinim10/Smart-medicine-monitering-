@@ -1,3 +1,4 @@
+
 #include <Arduino.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -11,14 +12,12 @@
 
 // =====================================================
 // 1. WI-FI ENTERPRISE CREDENTIALS
-// Enter these locally. Do not share your passwords.
 // =====================================================
 
 const char* WIFI_SSID = "MU";
 const char* WIFI_IDENTITY = "YOUR_WIFI_IDENTITY";
 const char* WIFI_USERNAME = "YOUR_WIFI_USERNAME";
 const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";
-
 
 // =====================================================
 // 2. SMARTMED BACKEND
@@ -28,8 +27,6 @@ const char* API_BASE =
   "https://smart-medicine-monitering.onrender.com/api/v1";
 
 const char* DEVICE_ID = "SMR-BOX-001";
-
-// Enter the existing registered device key locally.
 const char* DEVICE_KEY = "YOUR_DEVICE_KEY";
 
 // =====================================================
@@ -109,25 +106,19 @@ struct BackendDoseEvent {
   String status;
   String medicationName;
   String scheduledTime;
-
   time_t scheduledEpoch;
-
   bool valid;
 };
 
 BackendDoseEvent doseEvents[MAX_DAILY_EVENTS];
 
 uint8_t doseEventCount = 0;
-
 uint16_t backendAudioTrack = 1;
 
-// Active reminder event
 BackendDoseEvent activeEvent;
-
 bool activeEventValid = false;
 
 // Remember events already handled during this boot.
-// This prevents repeated reminders for the same event.
 String handledEventIds[MAX_DAILY_EVENTS];
 uint8_t handledEventCount = 0;
 
@@ -201,13 +192,6 @@ bool beginSecureRequest(
 // 11. TIME CONVERSION
 // =====================================================
 
-// Backend scheduledTime example:
-// 2026-12-02T08:30:00.000Z
-//
-// This is UTC. Convert it into an epoch timestamp.
-// The ESP32 compares epoch timestamps, so local timezone
-// conversion is not needed for the comparison.
-
 time_t parseUTCDateTime(const String &value) {
   int year, month, day;
   int hour, minute, second;
@@ -226,7 +210,6 @@ time_t parseUTCDateTime(const String &value) {
   }
 
   // Interpret the backend timestamp as UTC.
-  // mktime() uses the current timezone, so temporarily set UTC.
   setenv("TZ", "UTC0", 1);
   tzset();
 
@@ -241,7 +224,7 @@ time_t parseUTCDateTime(const String &value) {
 
   time_t result = mktime(&utcTime);
 
-  // Restore India Standard Time for the OLED/local clock.
+  // Restore India Standard Time.
   setenv("TZ", TIME_ZONE, 1);
   tzset();
 
@@ -506,7 +489,7 @@ bool fetchDoseEvents() {
     count++;
   }
 
-  // Replace the old event list only after successful parsing.
+  // Replace the old event list after successful parsing.
   for (uint8_t i = 0; i < MAX_DAILY_EVENTS; i++) {
     doseEvents[i].valid = false;
   }
@@ -684,13 +667,8 @@ void startAlarm(ReminderState alarmState) {
 // 20. ACKNOWLEDGE DOSE ON BACKEND
 // =====================================================
 
-// Existing backend device acknowledgement route uses:
 // POST /dose-events/device
 // Body: { "slot": "...", "timestamp": "..." }
-//
-// This endpoint acknowledges by slot and timestamp.
-// It does not send eventId because the existing controller
-// described in the project uses slot/timestamp.
 
 bool postDoseAcknowledgement() {
   if (
@@ -778,12 +756,16 @@ void retryPendingAcknowledgement() {
 
 // =====================================================
 // 21. MEDICINE RESULT ACTIONS
+// UPDATED: Start result display timer
 // =====================================================
 
 void markMedicineTaken() {
   stopAlert();
 
   reminderState = MEDICINE_TAKEN;
+
+  // FIX 1: Record the start of the result state.
+  stateStartTime = millis();
 
   rememberHandledEvent(activeEvent.eventId);
 
@@ -796,6 +778,9 @@ void markMedicineNotTaken() {
   stopAlert();
 
   reminderState = MEDICINE_NOT_TAKEN;
+
+  // FIX 2: Record the start of the result state.
+  stateStartTime = millis();
 
   rememberHandledEvent(activeEvent.eventId);
 
@@ -916,8 +901,6 @@ void checkReminderTime() {
     }
 
     // Do not replay a reminder that is already too old.
-    // Backend should mark it MISSED after its configured
-    // missed-after threshold.
     if (
       now - event.scheduledEpoch >
       11 * 60 + 30
@@ -945,6 +928,7 @@ void checkReminderTime() {
 
 // =====================================================
 // 25. REMINDER SEQUENCE
+// UPDATED: Automatically return to IDLE
 // =====================================================
 
 void updateReminderSequence() {
@@ -994,6 +978,22 @@ void updateReminderSequence() {
     case SECOND_WAIT:
       if (elapsed >= WAIT_DURATION) {
         markMedicineNotTaken();
+      }
+      break;
+
+    // FIX 3: Return to IDLE after displaying
+    // the medicine result for five seconds.
+
+    case MEDICINE_TAKEN:
+    case MEDICINE_NOT_TAKEN:
+      if (elapsed >= 5000UL) {
+        reminderState = IDLE;
+        activeEventValid = false;
+        stateStartTime = millis();
+
+        Serial.println(
+          "Returning to IDLE. Waiting for next medicine."
+        );
       }
       break;
 
@@ -1080,7 +1080,6 @@ void displayCountdown(unsigned long remaining) {
   display.setCursor(28, 34);
   display.println(timerString);
 }
-
 
 // =====================================================
 // 28. FIND THE NEXT UPCOMING DOSE FOR THE OLED
