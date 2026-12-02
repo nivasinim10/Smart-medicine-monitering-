@@ -11,3 +11,45 @@ dist/
 .DS_Store
 *.log
 backend/uploads/
+# Dependencies
+node_modules/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Generated frontend builds
+dist/
+
+# Android generated files
+.gradle/
+build/
+local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# iOS generated files
+DerivedData/
+Pods/
+xcuserdata/
+*.xcuserstate
+*.ipa
+*.mobileprovision
+*.p12
+
+# Capacitor generated assets
+frontend/android/app/src/main/assets/public/
+frontend/ios/App/App/public/
+
+# macOS files
+.DS_Store
+__MACOSX/
+
+# Private prescription uploads
+backend/uploads/
+
+# Logs
+*.log
